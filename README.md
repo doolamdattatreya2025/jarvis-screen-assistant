@@ -126,31 +126,21 @@ Everything runs \*\*locally using Ollama\*\* — no cloud required.
 
 ```text
 
-&#x20;      Screenshot Capture
-
-&#x20;              ↓
-
-&#x20; Screen Type Detection (image / text / mixed)
-
-&#x20;              ↓
-
-&#x20;       ┌──────┼──────┐
-
-&#x20;       │      │      │
-
-&#x20;     Text   Image   Mixed
-
-&#x20;       │      │      │
-
-&#x20;      OCR   Vision  OCR → Vision
-
-&#x20;       │      │      │
-
-&#x20;       └──────┼──────┘
-
-&#x20;              ↓
-
-&#x20;     AI Analysis (Jarvis)
+```
+Screenshot Capture
+        ↓
+Screen Type Detection (image / text / mixed)
+        ↓
+   ┌────┼────┐
+   │    │    │
+ Text Image Mixed
+   │    │    │
+  OCR Vision OCR→Vision
+   │    │    │
+   └────┼────┘
+        ↓
+ AI Analysis (Jarvis)
+```
 
 ````
 
