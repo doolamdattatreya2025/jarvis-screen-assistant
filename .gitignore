@@ -1,0 +1,85 @@
+# =========================
+
+# Python
+
+# =========================
+
+**pycache**/
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual Environment
+
+venv/
+.env/
+
+# Logs
+
+*.log
+
+# =========================
+
+# IDE / Editor
+
+# =========================
+
+.vscode/
+.idea/
+
+# =========================
+
+# Build / Packaging
+
+# =========================
+
+build/
+dist/
+*.egg-info/
+
+# =========================
+
+# Temporary Files (Images / OCR)
+
+# =========================
+
+tmp*.png
+tmp*.jpg
+*.jpeg
+
+# =========================
+
+# OS Files
+
+# =========================
+
+.DS_Store
+Thumbs.db
+
+# =========================
+
+# Tesseract / Cache (optional)
+
+# =========================
+
+tessdata/
+*.traineddata
+
+# =========================
+
+# Ollama / Local Models (optional but recommended)
+
+# =========================
+
+ollama/
+models/
+
+# =========================
+
+# Misc
+
+# =========================
+
+*.tmp
+*.bak
+*.swp

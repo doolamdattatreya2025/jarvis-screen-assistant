@@ -1,0 +1,5 @@
+requests
+pyautogui
+pytesseract
+pyperclip
+pillow
