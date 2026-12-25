@@ -11,8 +11,28 @@ A Windows screen assistant that explains code, errors, screenshots and Nmap resu
 Works offline after the one-time downloads. AI answers can be wrong, so verify them.
 
 ## Setup
-1. Install Python, [Ollama](https://ollama.com/download) and [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) (to `C:\Program Files\Tesseract-OCR`).
-2. Run:
+### 1. Python
+Download it from [python.org/downloads](https://www.python.org/downloads/) and run the installer. Tick **Add python.exe to PATH**, then click **Install Now**.
+
+### 2. Ollama
+Download the Windows installer from [ollama.com/download](https://ollama.com/download) and run it.
+
+### 3. Tesseract OCR
+Open the [UB Mannheim Tesseract page](https://github.com/UB-Mannheim/tesseract/wiki), download the 64-bit Windows installer and run it. Keep the default folder, `C:\Program Files\Tesseract-OCR`.
+
+### 4. Check the installs
+Open a **new** PowerShell window:
+
+```
+python --version
+ollama --version
+Test-Path "C:\Program Files\Tesseract-OCR\tesseract.exe"
+```
+
+The first two should show a version and the last should show `True`.
+
+### 5. Download Jarvis and its models
+On this repository page, click **Code > Download ZIP** and extract it. Open the extracted folder, type `powershell` in the File Explorer address bar, press Enter, and run:
 
 ```
 ollama pull llama3:8b
