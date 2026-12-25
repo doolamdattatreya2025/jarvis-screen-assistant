@@ -3,3 +3,5 @@ pyautogui
 pytesseract
 pyperclip
 pillow
+faster-whisper
+sounddevice
