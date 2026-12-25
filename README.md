@@ -17,6 +17,8 @@ Works offline after the one-time downloads. AI answers can be wrong, so verify t
 - Microphone and speakers (headset recommended)
 - Graphics card optional; it speeds up answers
 
+**Runs offline:** internet is needed only for the first setup and model downloads. After that, Jarvis processes your screen and voice on your own PC.
+
 ## Setup
 ### 1. Python
 Download it from [python.org/downloads](https://www.python.org/downloads/) and run the installer. Tick **Add python.exe to PATH**, then click **Install Now**.
