@@ -1,4 +1,9 @@
 import os
+import sys
+
+import memory
+import voice
+import nmap_report
 import re
 import io
 import time
@@ -10,7 +15,7 @@ import requests
 import pyautogui
 import pytesseract
 import pyperclip
-from PIL import ImageGrab, ImageOps, ImageFilter, Image, ImageStat
+from PIL import ImageGrab, ImageOps, ImageFilter, Image
 
 # =========================
 # CONFIG
@@ -134,39 +139,6 @@ def preprocess(path: str) -> Image.Image:
 
 
 # =========================
-# SCREEN TYPE DETECTION
-# =========================
-def detect_screen_type(image_path: str) -> str:
-    """
-    Decide whether the screenshot is mostly text, mostly image, or mixed UI
-    using fast image statistics (zero OCR delay).
-    """
-    img = Image.open(image_path).convert("RGB")
-    width, height = img.size
-
-    if width < 220 or height < 120:
-        return "image"
-
-    gray = img.convert("L")
-    stat = ImageStat.Stat(gray)
-    stddev = stat.stddev[0] if stat.stddev else 0
-
-    edges = gray.filter(ImageFilter.FIND_EDGES)
-    edge_stat = ImageStat.Stat(edges)
-    edge_mean = edge_stat.mean[0] if edge_stat.mean else 0
-
-    # High edges and high variance usually mean a complex photo/video
-    if edge_mean > 25 and stddev > 40:
-        return "image"
-
-    # Low variance or low edge density usually points to terminal/editor backgrounds
-    if stddev < 20 or edge_mean < 15:
-        return "text"
-
-    return "mixed"
-
-
-# =========================
 # OCR
 # =========================
 def clean_text(text: str) -> str:
@@ -175,8 +147,23 @@ def clean_text(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+def looks_like_text(confidences) -> bool:
+    """Real text is read with high confidence; leaves and grass are not."""
+    scores = [float(c) for c in confidences if float(c) >= 0]
+    if not scores:
+        return False
+    sure = sum(1 for c in scores if c >= 60)
+    return sure >= 3 and sure / len(scores) >= 0.5
+
+
 def extract_text(path: str) -> str:
     img = preprocess(path)
+
+    data = pytesseract.image_to_data(img, config="--oem 3 --psm 6",
+                                     output_type=pytesseract.Output.DICT)
+    confidences = [c for c, word in zip(data["conf"], data["text"]) if word.strip()]
+    if not looks_like_text(confidences):
+        return ""
 
     text_psm6 = pytesseract.image_to_string(img, config="--oem 3 --psm 6")
     text_psm4 = pytesseract.image_to_string(img, config="--oem 3 --psm 4")
@@ -205,21 +192,15 @@ def is_noisy(text: str) -> bool:
 
 
 def detect_ui(text: str) -> Optional[str]:
-    if not text:
-        return None
-
-    t = text.lower()
-
-    if "google" in t or "google.com/search" in t:
-        return "google"
-    if "youtube" in t:
-        return "youtube"
-    if "wikipedia" in t or "national geographic" in t:
-        return "images"
-    if "amazon" in t or "flipkart" in t or "myntra" in t:
-        return "shopping"
-
-    return None
+    """Match web addresses only, not a passing mention of a name."""
+    t = (text or "").lower()
+    sites = {
+        "google": r"google\.[a-z.]+/search",
+        "youtube": r"youtube\.com/",
+        "images": r"(wikipedia\.org|nationalgeographic\.com)/",
+        "shopping": r"(amazon|flipkart|myntra)\.(com|in)\b",
+    }
+    return next((name for name, p in sites.items() if re.search(p, t)), None)
 
 
 def classify(text: str) -> str:
@@ -233,8 +214,8 @@ def classify(text: str) -> str:
         return "python code"
 
     scan_patterns = [
-        r"\bnmap\b", r"\b\d{1,5}/tcp\b", r"\b\d{1,5}/udp\b", r"\bport\b",
-        r"\bports\b", r"\bopen\b", r"\bfiltered\b", r"\bscan report\b", r"\bhost is up\b"
+        r"\bnmap scan report\b", r"\bstarting nmap\b",
+        r"\b\d{1,5}/(tcp|udp)\s+(open|closed|filtered)\b"
     ]
     if any(re.search(pattern, t) for pattern in scan_patterns):
         return "scan output"
@@ -254,20 +235,9 @@ def classify(text: str) -> str:
     return "general"
 
 
-def should_use_vision(screen_type: str, text: str, ui: Optional[str], vision_available: bool) -> bool:
-    if not vision_available:
-        return False
-
-    if screen_type == "image":
-        return True
-
-    if ui is not None:
-        return True
-
-    if screen_type == "mixed" and is_noisy(text):
-        return True
-
-    return False
+def should_use_vision(text: str, vision_available: bool) -> bool:
+    """Use the vision model only when OCR could not read the screen."""
+    return vision_available and is_noisy(text)
 
 
 # =========================
@@ -297,6 +267,24 @@ def ui_summary(ui: str) -> Optional[str]:
 # =========================
 # PROMPTS
 # =========================
+# Facts the model is given so it does not guess what a tool is
+TOOL_FACTS = {
+    "ollama": "Ollama runs AI language models locally; 'ollama list' shows downloaded models, not containers.",
+    "llava": "LLaVA is a vision model: it reads images and text. 'llava' and 'llava:latest' are the same model.",
+    "llama3": "Llama 3 (llama3:8b) is a text-only language model; it cannot see images.",
+    "nmap": "Nmap scans hosts for open ports and services.",
+    "pip": "pip installs Python packages.",
+    "git": "Git is a version control tool.",
+    "docker": "Docker runs containers.",
+}
+
+
+def known_facts(text: str) -> str:
+    found = [fact for name, fact in TOOL_FACTS.items()
+             if re.search(rf"\b{name}\b", text.lower())]
+    return "\n".join(found) or "None"
+
+
 def build_text_prompt(text: str, ui: Optional[str], summary: Optional[str]) -> str:
     return f"""
 You are Jarvis, a smart assistant.
@@ -308,11 +296,15 @@ Rules:
 - If the local hint conflicts with the visible text, trust the visible text more than the hint.
 - Be natural, direct, and practical.
 - Do not hallucinate.
-- Always give useful next steps.
+- Use the Known facts below. If you do not know what a command or tool does, say so.
+- Do not mention tools that are not in the text.
+- Suggest a next step only if one is needed; otherwise write "None needed".
 
 Context:
 UI: {ui}
 Local hint: {summary}
+Known facts:
+{known_facts(text)}
 
 Reply exactly in this format:
 
@@ -322,8 +314,7 @@ Details:
 - <important point 1>
 - <important point 2>
 Next step:
-- <exact next action 1>
-- <exact next action 2>
+- <next action, or "None needed">
 
 Text:
 {text}
@@ -373,7 +364,8 @@ def ask_text_model(text: str, ui: Optional[str], summary: Optional[str]) -> str:
             json={
                 "model": TEXT_MODEL_NAME,
                 "prompt": build_text_prompt(text, ui, summary),
-                "stream": False
+                "stream": False,
+                "options": {"temperature": 0}
             },
             timeout=OLLAMA_TIMEOUT
         )
@@ -392,7 +384,8 @@ def ask_vision_model(image_path: str, ui: Optional[str] = None, summary: Optiona
                 "model": VISION_MODEL_NAME,
                 "prompt": build_vision_prompt(ui, summary),
                 "images": [image_b64],
-                "stream": False
+                "stream": False,
+                "options": {"temperature": 0}
             },
             timeout=OLLAMA_TIMEOUT
         )
@@ -402,11 +395,65 @@ def ask_vision_model(image_path: str, ui: Optional[str] = None, summary: Optiona
         return f"❌ Vision model request failed: {e}"
 
 
+def explain_scan(path: str) -> None:
+    try:
+        table = nmap_report.as_table(nmap_report.read_scan(path))
+    except (OSError, nmap_report.ET.ParseError) as e:
+        print("❌ Could not read the scan file:", e)
+        return
+
+    print("\n📋 Open ports (read directly from the file):\n")
+    print(table)
+
+    if table.startswith("No open ports"):
+        return
+
+    try:
+        response = requests.post(
+            OLLAMA_GENERATE_URL,
+            json={"model": TEXT_MODEL_NAME, "prompt": nmap_report.explain_prompt(table),
+                  "stream": False, "options": {"temperature": 0}},
+            timeout=OLLAMA_TIMEOUT
+        )
+        response.raise_for_status()
+        print("\n🤖 Explanation (AI, please verify):\n")
+        answer = response.json().get("response", "")
+        print(answer)
+        memory.follow_up(table, answer, ask_follow_up)
+    except requests.exceptions.RequestException as e:
+        print("❌ Ollama request failed:", e)
+
+
+def ask_follow_up(prompt: str) -> str:
+    try:
+        response = requests.post(
+            OLLAMA_GENERATE_URL,
+            json={"model": TEXT_MODEL_NAME, "prompt": prompt, "stream": False,
+                  "options": {"temperature": 0}},
+            timeout=OLLAMA_TIMEOUT
+        )
+        response.raise_for_status()
+        return response.json().get("response", "")
+    except requests.exceptions.RequestException as e:
+        return f"❌ Ollama request failed: {e}"
+
+
 # =========================
 # MAIN
 # =========================
 def main() -> None:
     print(f"🔥 {APP_NAME}")
+
+    # python app.py scan.xml  ->  Nmap report mode
+    if len(sys.argv) > 1 and sys.argv[1] == "history":
+        memory.show()
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "clear":
+        memory.clear()
+        return
+    if len(sys.argv) > 1:
+        explain_scan(sys.argv[1])
+        return
 
     if not check_tesseract():
         return
@@ -426,6 +473,7 @@ def main() -> None:
         print(f"⚠ Vision model not installed: {VISION_MODEL_NAME}")
         print("The app will use OCR-only mode until a vision model is installed.")
 
+    voice.say("Hi, I am Jarvis. Press Enter, then select the part of the screen you want me to read.")
     input("Press Enter... ")
 
     image_path = None
@@ -433,20 +481,11 @@ def main() -> None:
     try:
         image_path = capture()
 
-        print("\n🧠 Detecting screen type...")
-        screen_type = detect_screen_type(image_path)
-        print(f"Detected screen type: {screen_type}")
-
         text = ""
         ui = None
         summary = None
 
-        if screen_type == "image" and vision_available:
-            print("\n👁 Vision mode (image-first):\n")
-            # Safe to call without ui/summary since we bypassed OCR
-            print(ask_vision_model(image_path))
-            return
-
+        voice.say("Screen captured. Analyzing it now.")
         print("\n🔍 OCR...")
         text = extract_text(image_path)
 
@@ -462,9 +501,11 @@ def main() -> None:
         if summary:
             print("\n🛠 Hint:", summary)
 
-        if should_use_vision(screen_type, text, ui, vision_available):
+        if should_use_vision(text, vision_available):
             print("\n👁 Vision mode (with text hints):\n")
-            print(ask_vision_model(image_path, ui, summary))
+            answer = ask_vision_model(image_path, ui, summary)
+            print(answer)
+            memory.follow_up("(a picture; only your description is available)", answer, ask_follow_up)
             return
 
         if is_noisy(text):
@@ -473,13 +514,16 @@ def main() -> None:
             return
 
         print("\n🤖 Jarvis:\n")
-        print(ask_text_model(text, ui, summary))
+        answer = ask_text_model(text, ui, summary)
+        print(answer)
+        memory.follow_up(f"{text}\n\nKnown facts:\n{known_facts(text)}", answer, ask_follow_up)
 
     except TimeoutError as e:
         print("\n❌", e)
 
     except Exception as e:
         print("\n❌ Unexpected Error:", e)
+        voice.say("Sorry, something went wrong.")
 
     finally:
         if image_path and os.path.exists(image_path):
@@ -491,3 +535,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    voice.goodbye()
