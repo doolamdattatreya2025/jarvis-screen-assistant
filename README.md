@@ -10,6 +10,13 @@ A Windows screen assistant that explains code, errors, screenshots and Nmap resu
 
 Works offline after the one-time downloads. AI answers can be wrong, so verify them.
 
+## System requirements (estimated)
+- Windows 10 or 11, 64-bit
+- RAM: 8 GB minimum, 16 GB recommended
+- Free storage: at least 15 GB
+- Microphone and speakers (headset recommended)
+- Graphics card optional; it speeds up answers
+
 ## Setup
 ### 1. Python
 Download it from [python.org/downloads](https://www.python.org/downloads/) and run the installer. Tick **Add python.exe to PATH**, then click **Install Now**.
